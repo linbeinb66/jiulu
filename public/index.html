@@ -125,6 +125,16 @@
     a.toc-item:hover .toc-date { color: #4361ee; }
     .toc-meta { color: #999; }
     .toc-income { color: #4361ee; font-weight: 500; }
+    /* Anchor tabs */
+    .anchor-tabs { display: none; margin-bottom: 16px; background: #fff; border-radius: 12px; padding: 12px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .anchor-tabs.show { display: block; }
+    .anchor-tabs-title { font-size: 13px; font-weight: 600; color: #888; margin-bottom: 10px; }
+    .anchor-tabs-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .anchor-tab-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border: 2px solid #e0e0e0; border-radius: 8px; background: #fff; font-size: 14px; font-weight: 500; color: #555; cursor: pointer; transition: all 0.2s; user-select: none; }
+    .anchor-tab-btn:hover { border-color: #4361ee; color: #4361ee; }
+    .anchor-tab-btn.active { background: #4361ee; color: #fff; border-color: #4361ee; }
+    .anchor-tab-btn .tab-income { font-size: 12px; opacity: 0.7; font-weight: 400; }
+    .anchor-tab-btn.active .tab-income { opacity: 0.9; }
     /* Daily Report Modal */
     .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.45); z-index: 1000; align-items: center; justify-content: center; }
     .modal-overlay.show { display: flex; }
@@ -230,6 +240,7 @@
       </div>
     </div>
 
+    <div class="anchor-tabs" id="anchorTabs"></div>
     <div class="day-toc" id="dayToc"></div>
     <div class="results" id="results"></div>
   </div>
@@ -275,6 +286,10 @@
     const FORM_KEY = 'anchor_query_form';
     const ANCHORS_KEY = 'anchor_query_anchors';
     const SELECTED_ANCHOR_KEY = 'anchor_query_selected_anchor';
+
+    /* ========== 查询结果全局数据（用于Tab切换） ========== */
+    let _allQueryData = null;   // { days, summary, anchorNames }
+    let _activeAnchorTab = null; // null = 全部, string = anchor_id
 
     /* ========== 服务端存储 ========== */
     const serverStorage = {
@@ -509,6 +524,9 @@
       document.getElementById('results').classList.remove('show');
       document.getElementById('dayToc').classList.remove('show');
       document.getElementById('summary').classList.remove('show');
+      document.getElementById('anchorTabs').classList.remove('show');
+      _allQueryData = null;
+      _activeAnchorTab = null;
       hideError();
       await serverStorage.remove(FORM_KEY);
     }
@@ -535,6 +553,83 @@
       const arrow = el.querySelector('.arrow');
       body.classList.toggle('open');
       arrow.classList.toggle('open');
+    }
+
+    /* ========== 团播Tab切换 ========== */
+    function renderAnchorTabs(days, summary, mappings) {
+      const tabsEl = document.getElementById('anchorTabs');
+      if (!_allQueryData || _allQueryData.anchorNames.length <= 1) {
+        tabsEl.classList.remove('show');
+        return;
+      }
+
+      // 计算每个团播的收入
+      const anchorIncomeMap = {};
+      for (const day of days) {
+        const key = day.anchor_id || day.anchor_name || '_unknown';
+        if (!anchorIncomeMap[key]) {
+          anchorIncomeMap[key] = { id: day.anchor_id, name: day.anchor_name || day.anchor_id, income: 0, starGuard: 0, other: 0, fans: 0 };
+        }
+        for (const s of day.series) {
+          anchorIncomeMap[key].income += Number(s.income) || 0;
+          anchorIncomeMap[key].starGuard += Number(s.star_guard_income) || 0;
+          anchorIncomeMap[key].other += Number(s.other_income) || 0;
+          anchorIncomeMap[key].fans += Number(s.increase_fans) || 0;
+        }
+      }
+      const anchorList = Object.values(anchorIncomeMap).sort((a, b) => b.income - a.income);
+
+      let html = '<div class="anchor-tabs-title">团播账号切换</div><div class="anchor-tabs-list">';
+      // 全部Tab
+      html += `<span class="anchor-tab-btn ${_activeAnchorTab === null ? 'active' : ''}" onclick="switchAnchorTab(null)">
+        全部团播
+        <span class="tab-income">${formatNumber(summary.totalIncome)} 抖币</span>
+      </span>`;
+      // 各团播Tab
+      for (const a of anchorList) {
+        html += `<span class="anchor-tab-btn ${_activeAnchorTab === a.id ? 'active' : ''}" onclick="switchAnchorTab('${a.id}')">
+          ${escHtml(a.name)}
+          <span class="tab-income">${formatNumber(a.income)} 抖币</span>
+        </span>`;
+      }
+      html += '</div>';
+      tabsEl.innerHTML = html;
+      tabsEl.classList.add('show');
+    }
+
+    async function switchAnchorTab(anchorId) {
+      if (!_allQueryData) return;
+      _activeAnchorTab = anchorId;
+
+      const mappings = await getMappings();
+      const allDays = _allQueryData.days;
+
+      // 按团播筛选
+      const filteredDays = anchorId === null ? allDays : allDays.filter(d => d.anchor_id === anchorId);
+
+      // 重新计算汇总
+      const filteredSummary = { totalIncome: 0, totalStarGuardIncome: 0, totalOtherIncome: 0, totalIncreaseFans: 0 };
+      for (const day of filteredDays) {
+        for (const s of day.series) {
+          filteredSummary.totalIncome += Number(s.income) || 0;
+          filteredSummary.totalStarGuardIncome += Number(s.star_guard_income) || 0;
+          filteredSummary.totalOtherIncome += Number(s.other_income) || 0;
+          filteredSummary.totalIncreaseFans += Number(s.increase_fans) || 0;
+        }
+      }
+
+      // 更新汇总卡片
+      document.getElementById('totalIncome').textContent = formatNumber(filteredSummary.totalIncome);
+      document.getElementById('totalStarGuardIncome').textContent = formatNumber(filteredSummary.totalStarGuardIncome);
+      document.getElementById('totalOtherIncome').textContent = formatNumber(filteredSummary.totalOtherIncome);
+      document.getElementById('totalIncreaseFans').textContent = formatNumber(filteredSummary.totalIncreaseFans);
+
+      // 更新Tab高亮
+      renderAnchorTabs(allDays, _allQueryData.summary, mappings);
+
+      // 重新渲染结果内容（单个团播时不需要多团播标识）
+      const hasMultiAnchors = anchorId === null && _allQueryData.anchorNames.length > 1;
+      renderResultsContent(filteredDays, filteredSummary, mappings, hasMultiAnchors);
     }
 
     /* ========== 查询（SSE 进度流，支持多选团播账号） ========== */
@@ -565,6 +660,9 @@
       document.getElementById('results').classList.remove('show');
       document.getElementById('dayToc').classList.remove('show');
       document.getElementById('summary').classList.remove('show');
+      document.getElementById('anchorTabs').classList.remove('show');
+      _allQueryData = null;
+      _activeAnchorTab = null;
       showProgress();
       setProgress(0, 0, '准备中...');
 
@@ -639,22 +737,40 @@
     async function renderResults(data) {
       const { days, summary } = data;
       const mappings = await getMappings();
+
+      // 存储全局数据用于Tab切换
+      const _tabAnchorNames = new Set();
+      for (const day of days) {
+        if (day.anchor_name) _tabAnchorNames.add(day.anchor_name);
+      }
+      _allQueryData = { days, summary, anchorNames: [..._tabAnchorNames] };
+      _activeAnchorTab = null; // 默认显示全部
+
+      // 渲染Tab栏
+      renderAnchorTabs(days, summary, mappings);
+
       document.getElementById('totalIncome').textContent = formatNumber(summary.totalIncome);
       document.getElementById('totalStarGuardIncome').textContent = formatNumber(summary.totalStarGuardIncome);
       document.getElementById('totalOtherIncome').textContent = formatNumber(summary.totalOtherIncome);
       document.getElementById('totalIncreaseFans').textContent = formatNumber(summary.totalIncreaseFans);
       document.getElementById('summary').classList.add('show');
 
+      // 渲染结果内容
+      const hasMultiAnchors = _tabAnchorNames.size > 1;
+      renderResultsContent(days, summary, mappings, hasMultiAnchors);
+    }
+
+    function renderResultsContent(days, summary, mappings, hasMultiAnchors) {
       const container = document.getElementById('results');
       if (days.length === 0) {
         container.innerHTML = '<div class="no-data">该时间段内没有直播记录</div>';
         container.classList.add('show');
+        document.getElementById('dayToc').classList.remove('show');
         return;
       }
 
       // 按日期分组
       const groupedByDate = {};
-      const anchorNames = new Set();
       for (const day of days) {
         if (!groupedByDate[day.date]) {
           groupedByDate[day.date] = {
@@ -670,10 +786,8 @@
           anchor_id: day.anchor_id || '',
           anchor_name: day.anchor_name || '',
         });
-        if (day.anchor_name) anchorNames.add(day.anchor_name);
       }
       const dateGroups = Object.values(groupedByDate).sort((a, b) => a.date.localeCompare(b.date));
-      const hasMultiAnchors = anchorNames.size > 1;
 
       // 全时段主播汇总（按 user_id 聚合所有日期）
       const periodMap = {};
