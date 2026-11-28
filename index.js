@@ -11,6 +11,28 @@ const __dirname = dirname(__filename);
 const app = express();
 const PORT = 3000;
 
+/* ========== 跨域配置 ========== */
+/**
+ * 全局允许任意来源跨域访问（所有接口与静态资源）
+ * 需带 Cookie 时浏览器要求 Allow-Origin 不能为 '*'，
+ * 此时把下面改成回显 req.headers.origin 并开启 Allow-Credentials
+ */
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  // 回显预检请求里声明的自定义头，避免前端加了 header 就被拦截
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    req.headers['access-control-request-headers'] || 'Content-Type, Authorization'
+  );
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  next();
+});
+
 app.use(express.json());
 app.use(express.static(join(__dirname, 'public')));
 
